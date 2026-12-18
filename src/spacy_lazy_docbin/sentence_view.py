@@ -1,4 +1,5 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Sequence, overload
+
 from spacy_lazy_docbin.indexer import GroupedInnerAccessorMixin
 from spacy_lazy_docbin.utils import docbin_sentence_counts
 
@@ -6,15 +7,39 @@ if TYPE_CHECKING:
     from spacy_lazy_docbin.base import DocBin, Sentence
     from spacy_lazy_docbin.chunked import DocBinChunks
 
-class DocBinSentenceView(GroupedInnerAccessorMixin["Sentence"]):
+
+class _DocSentencesProxy(Sequence[list["Sentence"]]):
     def __init__(self, docbin: "DocBin"):
         self.docbin = docbin
 
+    def __len__(self) -> int:
+        return len(self.docbin)
+
+    @overload
+    def __getitem__(self, k: int) -> list["Sentence"]: ...
+    @overload
+    def __getitem__(self, k: slice) -> list[list["Sentence"]]: ...
+    def __getitem__(self, k: int | slice) -> list["Sentence"] | list[list["Sentence"]]:
+        if isinstance(k, int):
+            return list(self.docbin[k].sents)
+        elif isinstance(k, slice):
+            return [list(doc.sents) for doc in self.docbin[k]]
+        raise TypeError(k)
+
+
+class DocBinSentenceView(GroupedInnerAccessorMixin["Sentence"]):
+    def __init__(self, docbin: "DocBin", sent_counts: list[int] | None = None):
+        self.docbin = docbin
+        self._sent_counts = sent_counts
+        self._data = _DocSentencesProxy(docbin)
+
     @property
     def data(self):
-        return [list(doc.sents) for doc in self.docbin]
+        return self._data
 
     def counts(self) -> list[int]:
+        if self._sent_counts is not None:
+            return self._sent_counts
         return docbin_sentence_counts(self.docbin)
 
 
@@ -24,7 +49,10 @@ class DocBinChunksSentenceView(GroupedInnerAccessorMixin["Sentence"]):
 
     @property
     def data(self):
-        return [DocBinSentenceView(docbin) for docbin in self.docbin.docbins]
+        return [
+            DocBinSentenceView(docbin, chunk_meta["sentences"])
+            for docbin, chunk_meta in zip(self.docbin.docbins, self.docbin.meta["chunks"])
+        ]
 
     def counts(self) -> list[int]:
         return [
