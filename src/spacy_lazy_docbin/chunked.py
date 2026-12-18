@@ -64,16 +64,22 @@ class DocBinChunks(GroupedInnerAccessorMixin[Doc]):
         docbin_init_kwargs=None,
     ) -> Self:
         path = Path(path)
-        meta = cast(ChunksInfo, srsly.read_json(path))
+        meta_path = path if path.is_file() else path / "meta.json"
+        base_dir = meta_path.parent
+        meta = cast(ChunksInfo, srsly.read_json(meta_path))
 
         docbins = [
-            LazyDocBin(vocab=vocab, path=Path(chunk["path"]))
+            LazyDocBin(
+                vocab=vocab,
+                path=base_dir / chunk["path"],
+                **(docbin_init_kwargs or {}),
+            )
             for chunk in meta["chunks"]
         ]
 
         return cls(
             vocab=vocab,
-            path=path,
+            path=base_dir,
             meta=meta,
             docbins=docbins,
             keep_last_n_chunks=keep_last_n_chunks,
@@ -104,16 +110,18 @@ class DocBinChunks(GroupedInnerAccessorMixin[Doc]):
             **docbin_init_kwargs,
         )
 
+    def _chunk_filename(self, index: int) -> str:
+        return f"chunk-{{:0{self.num_padding}d}}.spacy".format(index)
+
     def counts(self) -> list[int]:
-        return [len(docbin) for docbin in self.docbins]
+        return [chunk["size"] for chunk in self.meta["chunks"]]
 
     def add_chunk(self, docbin: LazyDocBin):
-        size = len(docbin)
+        size = len(docbin) if (docbin._loaded or docbin.tokens) else 0
         offset = self.meta["totals"]["size"]
-        sent_counts = docbin_sentence_counts(docbin)
-        docbin_filename = f"chunk-{{:0{self.num_padding}d}}.spacy".format(
-            len(self.docbins)
-        )
+        sent_counts = docbin_sentence_counts(docbin) if size else []
+        docbin_filename = self._chunk_filename(len(self.docbins))
+        docbin.path = self.path / docbin_filename
 
         self.docbins.append(docbin)
         self.meta["chunks"].append(
@@ -121,31 +129,33 @@ class DocBinChunks(GroupedInnerAccessorMixin[Doc]):
                 "size": size,
                 "offset": offset,
                 "sentences": sent_counts,
-                "path": str((self.path / docbin_filename).absolute()),
+                "path": docbin_filename,
             }
         )
         self.meta["totals"]["size"] += size
         self.meta["totals"]["sentences"] += [sum(sent_counts)]
 
         if self.keep_last_n_chunks > 0:
-            for docbin in self.docbins[: -self.keep_last_n_chunks]:
-                docbin.save_and_unload()
+            for old_docbin in self.docbins[: -self.keep_last_n_chunks]:
+                old_docbin.save_and_unload()
 
     def add(self, doc: Doc):
-        if not self.docbins:
-            path = self.path / "chunk-{}.spacy".format("0" * self.num_padding)
+        if not self.docbins or self.meta["chunks"][-1]["size"] >= self.meta["chunk_size"]:
+            path = self.path / self._chunk_filename(len(self.docbins))
             docbin = LazyDocBin(**self.docbin_init_kwargs, vocab=self.vocab, path=path)
-            docbin.add(doc)
             self.add_chunk(docbin)
-        else:
-            last_chunk = self.docbins[-1]
-            if len(last_chunk) >= self.meta["chunk_size"]:
-                self.add_chunk(LazyDocBin(**self.docbin_init_kwargs, path=self.path))
 
-            last_chunk.add(doc)
+        self.docbins[-1].add(doc)
 
         sent_count = len(list(doc.sents))
         self.meta["chunks"][-1]["size"] += 1
         self.meta["chunks"][-1]["sentences"] += [sent_count]
         self.meta["totals"]["size"] += 1
         self.meta["totals"]["sentences"][-1] += sent_count
+
+    def save(self):
+        self.path.mkdir(parents=True, exist_ok=True)
+        for docbin in self.docbins:
+            if docbin._loaded or docbin.tokens:
+                docbin.to_disk(docbin.path)
+        srsly.write_json(self.path / "meta.json", self.meta)
