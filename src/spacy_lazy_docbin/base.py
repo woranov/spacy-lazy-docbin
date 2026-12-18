@@ -84,15 +84,6 @@ class DocBin(BaseDocBin, Sequence[Doc]):
         if vocab is not self.vocab:
             self._ensure_vocab_updated(vocab=vocab)
 
-    def _sanitize_index(self, i: int) -> int:
-        orig_i = i
-        if i < 0:
-            i += len(self)
-        if i < 0 or i >= len(self):
-            raise IndexError(orig_i)
-
-        return i
-
     @overload
     def __getitem__(self, k: int) -> Doc: ...
     @overload
@@ -103,7 +94,7 @@ class DocBin(BaseDocBin, Sequence[Doc]):
         elif isinstance(k, slice):
             return list(self.islice(k))
         else:
-            TypeError(k)
+            raise TypeError(k)
 
     def islice(
         self,

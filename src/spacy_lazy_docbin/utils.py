@@ -5,9 +5,10 @@ from spacy.tokens import DocBin
 
 
 def docbin_sentence_counts(docbin: DocBin) -> list[int]:
-    return [
-        (toks[:, docbin.attrs.index(SENT_START)] == 1).sum() for toks in docbin.tokens
-    ]
+    if hasattr(docbin, "_load"):
+        docbin._load()  # type: ignore
+    sent_col = docbin.attrs.index(SENT_START)
+    return [int((toks[:, sent_col] == 1).sum()) if len(toks) else 0 for toks in docbin.tokens]
 
 
 class MissingType:

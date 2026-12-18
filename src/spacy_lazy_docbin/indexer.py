@@ -17,7 +17,7 @@ def _sanitize_index(i: int, length: int) -> int:
 
 
 # TODO: less weird name
-class GroupedInnerAccessorMixin[InnerT](abc.ABC):
+class GroupedInnerAccessorMixin[InnerT](Sequence[InnerT], abc.ABC):
     data: Sequence[Sequence[InnerT]]
 
     @abc.abstractmethod
@@ -34,7 +34,7 @@ class GroupedInnerAccessorMixin[InnerT](abc.ABC):
         elif isinstance(k, slice):
             return list(self.islice(k))
         else:
-            TypeError(k)
+            raise TypeError(k)
 
     def __len__(self) -> int:
         return sum(self.counts())
@@ -65,8 +65,10 @@ class GroupedInnerAccessorMixin[InnerT](abc.ABC):
         start, stop, step = slc.indices(len(self))
 
         if step == 1:
+            if start >= stop:
+                return
             outer_idx_start, inner_idx_start = self._indices_for_inner_index(start)
-            inner_idx = stop - 1
+            inner_idx = inner_idx_start
             for i in range(start + 1, stop):
                 outer_idx, inner_idx = self._indices_for_inner_index(i)
                 if outer_idx != outer_idx_start:
