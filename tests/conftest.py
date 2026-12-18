@@ -12,7 +12,8 @@ def nlp():
 
 @pytest.fixture
 def docs(nlp):
-    return [
-        nlp.make_doc(" ".join(f"Doc {i} sentence {j}." for j in range(3)))
-        for i in range(10)
-    ]
+    return list(
+        nlp.pipe(
+            " ".join(f"Doc {i} sentence {j}." for j in range(3)) for i in range(10)
+        )
+    )
